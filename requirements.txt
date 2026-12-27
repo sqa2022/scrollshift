@@ -1,0 +1,6 @@
+numpy==1.26.4
+scipy==1.14.1
+tifffile==2024.9.20
+imagecodecs==2024.9.22
+numcodecs==0.13.1
+google-crc32c==1.7.1
