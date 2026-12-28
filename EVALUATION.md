@@ -1,4 +1,6 @@
-# CT registration check
+# Alignment of ink labels on T2 renders
+
+Scrollshift reduced median displacement from **28.553 to 0.226 pixels** relative to resizing. We compared both methods with CT image registration in 170 windows on 16 segments.
 
 ## Reproduce
 
@@ -8,9 +10,9 @@ python benchmark.py cache --out reproduced.csv
 python figure.py
 ```
 
-Use a separate cache for a single-segment run. The [manifest](segments.json) pins 16 old/T2 pairs from the public S3 catalogue and [checksums](checksums.json) cover the 584 cached input files, including decoded CT slices. The full cache needs roughly 700 MB of disk. Readers can use already compiled fields if the superseded assets are retired. Rebuilding and repeating the CT checks require those assets.
+The [manifest](segments.json) lists the 16 old/T2 pairs and [checksums](checksums.json) cover the 584 inputs, including decoded CT slices. The full cache takes about 700 MB. Use separate cache paths for the full benchmark and individual segments.
 
-The [window table](results.csv) gives every pair, including poor image matches. Its coordinates are level-0 pixels. The figure reads the checked-in table. All reported comparisons are against identity and center-aligned canvas resizing. No speed or accuracy comparison with the native villa rasterizer or prior grid maps was performed.
+The [window table](results.csv) records all 170 pairs in level-0 pixels. `figure.py` reads the checked-in table. The two baselines copy the pixel coordinates or resize the canvas with pixel centres aligned.
 
 ## Sampling and reference
 
@@ -18,7 +20,7 @@ The two samples use disjoint windows. The first takes up to six high-ink 128 × 
 
 [Image matching](measure.py) only reads intensities and tile origins. Subtract a Gaussian-smoothed image (sigma 3 pixels) from the mean of seven adjacent slices. Compute normalized cross-correlation over translations with at least 21% overlap. Fit a parabola through the peak and each pair of axial neighbors for a subpixel displacement. Compare the three coordinate predictions at the overlap center against this local translation. Rows and columns are in one common level-0 pixel unit.
 
-A fixed central slice index produced weak correlations on PHerc0009B in the first sample. The second analysis searches the old stack at offsets −10, −8, …, +10 slices, keeping the highest correlation with the central seven T2 slices. Both analyses are reported for all 170 pairs. Depth search changes the reference only. Neither the compiled field nor the crop loader takes CT input.
+Weak correlations at fixed depth on PHerc0009B prompted a second reference. It searches the old stack at offsets −10, −8, …, +10 slices and keeps the highest correlation with the central seven T2 slices. Both references cover all 170 pairs. Only the reference calculation uses CT intensities.
 
 | Reference | Statistic | Copy | Resize | Scrollshift |
 |---|---|---:|---:|---:|
@@ -29,7 +31,7 @@ A fixed central slice index produced weak correlations on PHerc0009B in the firs
 | Depth search | 95th percentile | 368.589 | 39.384 | 0.569 |
 | Depth search | Maximum | 782.312 | 48.745 | 1.110 |
 
-Scrollshift was closer to the depth-search reference in 168 of 170 pairs. Both exceptions were on PHerc0139, where the resize errors were 0.259 and 0.308 pixels and field errors were 0.350 and 0.330. The largest fixed-depth difference was on PHerc0009B, window 11. Its correlation rose from 0.253 to 0.959 at +10 slices. The corresponding distance fell from 56.508 to 0.189 pixels. Both measurements remain in the CSV.
+Scrollshift was closer to the depth-search reference in 168 of 170 pairs. Both exceptions were on PHerc0139, where the resize errors were 0.259 and 0.308 pixels and field errors were 0.350 and 0.330. The largest fixed-depth difference was on PHerc0009B, window 11. Its correlation rose from 0.253 to 0.959 at +10 slices. The corresponding distance fell from 56.508 to 0.189 pixels.
 
 ## Label disagreement
 
@@ -43,4 +45,17 @@ For each crop, use the CT translation to sample the old ink mask at nearest pixe
 
 For example, in PHerc1667 segment 20240304161941 at T2 row 30080, column 47872, 14,136 pixels qualified. Resizing disagreed with the reference on 4,191 pixels and the reader on zero. Run `python labels.py cache/PHerc1667_20240304161941 30080 47872` to extract this example.
 
-The image reference approximates a locally deforming surface by a translation. Dense ink interiors can agree despite a poor alignment. The sampling targets ink-rich regions and gives segments with more candidates more weight. These measurements describe agreement with image registration in this sample. Manual ink correctness, downstream model accuracy and full-canvas performance remain untested.
+The reference approximates local deformation by a translation. The results describe ink-rich regions, weighted towards segments with more qualifying windows. The boundary sample tests shifts that can leave labels unchanged in solid ink.
+
+## Geometry
+
+1. At each vertex of the T2 surface, seed an old pixel coordinate by scaling the canvas with pixel centers aligned.
+2. Use the two tifxyz surfaces in their common CT frame. Solve for the old row and column whose bilinearly interpolated 3D position is closest to the T2 vertex. Five Gauss–Newton updates use the local surface tangents.
+3. Store the correction to the seed in signed 16-bit units of 1/256 pixel on the T2 knot grid. Reject missing vertices, ill-conditioned tangents, final distances above 12 voxels and corrections reaching 100 pixels on either axis.
+4. At read time, interpolate the corrections, then round the resulting coordinates once for all categorical arrays. Require four valid corners and in-bounds source and target positions.
+
+The fit uses only the paired surface coordinates. It assumes the same acquisition and approximately aligned surfaces, with the thresholds set for the pairs in [segments.json](segments.json).
+
+## Reading the masks
+
+For the published labels, `Labels` uses the original level-0 Zarr v3 shards. It checks the sharding index CRC32C and decodes just the touched 512 × 512 chunks, caching up to twelve per mask. The adapter expects the single-shard, zero-fill, uint8 Blosc layout pinned in [segments.json](segments.json). A missing shard is an error. A missing inner chunk means the published fill value.
